@@ -1,21 +1,36 @@
-name: Security checks (manual scanner setup)
+name: Project Safety checks
 
 on:
-  workflow_dispatch:
+  push:
+    branches: [main]
   pull_request:
-    paths:
-      - '**/*.py'
-      - '**/requirements*.txt'
-      - '**/pyproject.toml'
-      - '**/*.lock'
-      - '.github/workflows/**'
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: security-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  scanner-notice:
+  tests-and-static-scan:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
-      - name: Explain scanner setup
-        run: echo "Local scanner adapters are available, but this workflow does not install or run scanners. Configure pinned tools and rules before enabling CI scanning."
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+
+      - name: Install Project Safety and pinned scanner adapters
+        run: python -m pip install '.[scanners]'
+
+      - name: Run unit and parser security tests
+        run: python -m unittest discover -s tests -v
+
+      - name: Run secure-code and infrastructure checks
+        run: guardian scan . --scanner semgrep --scanner checkov --format json --output security-report.json

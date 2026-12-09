@@ -3,7 +3,7 @@ root = "."
 
 [scan]
 mode = "full" # changed-file mode is planned
-exclude = [".git/**", "**/node_modules/**", "**/.venv/**", "**/vendor/**"]
+exclude = [".git/**", "**/node_modules/**", "**/.venv/**", "**/.scanner-venv/**", "**/vendor/**", "**/__pycache__/**", "**/.pytest_cache/**", "**/*.egg-info/**"]
 timeout_seconds = 120
 max_output_bytes = 5000000
 
@@ -18,7 +18,7 @@ allow_commit_or_push = false
 [scanners.semgrep]
 enabled = false # enable only after installing Semgrep
 executable = "semgrep"
-config = "p/security-audit" # remote ruleset; requires --allow-network
+config = "builtin" # bundled local starter rules; no rules download/network required
 
 [scanners.gitleaks]
 enabled = false # local repository scan; install Gitleaks separately

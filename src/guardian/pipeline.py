@@ -20,11 +20,12 @@ def plan_scan(root: Path, mode: str = "full") -> ScanPlan:
     if mode != "full":
         raise ValueError("only full inventory planning is implemented; changed-file mode is planned")
 
-    ignored = {".git", ".venv", "node_modules", "vendor", "__pycache__"}
+    ignored = {".git", ".venv", ".scanner-venv", ".tools-venv", "node_modules",
+               "vendor", "__pycache__", ".pytest_cache", "*.egg-info"}
     files: list[Path] = []
     for candidate in resolved.rglob("*"):
         relative = candidate.relative_to(resolved)
-        if any(part in ignored for part in relative.parts):
+        if any(part in ignored or part.endswith(".egg-info") for part in relative.parts):
             continue
         if candidate.is_file() and candidate.resolve().is_relative_to(resolved):
             files.append(relative)

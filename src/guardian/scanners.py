@@ -4,7 +4,10 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
+import sys
+import threading
 import tempfile
 import time
 from pathlib import Path
@@ -17,6 +20,22 @@ SUPPORTED_SCANNERS = ("gitleaks", "osv", "semgrep", "checkov")
 
 def _severity(value: Any) -> str:
     text = str(value or "unknown").strip().lower()
+    if text in {"error", "blocker"}:
+        return "high"
+    if text in {"warning", "warn"}:
+        return "medium"
+    try:
+        score = float(text)
+        if score >= 9:
+            return "critical"
+        if score >= 7:
+            return "high"
+        if score >= 4:
+            return "medium"
+        if score > 0:
+            return "low"
+    except ValueError:
+        pass
     return text if text in {"critical", "high", "medium", "low", "info"} else "unknown"
 
 
@@ -29,7 +48,7 @@ def _clean_text(value: Any, limit: int = 1200) -> str:
     """Bound untrusted scanner text and redact common credential shapes."""
     text = str(value or "")[:limit]
     patterns = (
-        (r"(?i)(\b(?:api[_-]?key|access[_-]?token|password|secret)\b\s*[:=]\s*)[^\s,;]+", r"\1[REDACTED]"),
+        (r"(?i)(\b(?:api[_-]?key|access[_-]?token|token|password|secret)\b\s*[:=]\s*)[^\s,;]+", r"\1[REDACTED]"),
         (r"\b(?:gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,})\b", "[REDACTED]"),
         (r"\bAKIA[0-9A-Z]{16}\b", "[REDACTED]"),
         (r"\bsk-[A-Za-z0-9_-]{20,}\b", "[REDACTED]"),
@@ -85,37 +104,98 @@ def _finding(root: Path, detector: str, title: str, category: str, rule_id: str,
     )
 
 
-def _safe_environment() -> dict[str, str]:
+def _safe_environment(allow_network: bool) -> dict[str, str]:
     """Keep normal runtime paths while excluding API/cloud credentials."""
     allowed = {"PATH", "PATHEXT", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "TMPDIR",
-               "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "COMSPEC"}
-    return {key: value for key, value in os.environ.items() if key.upper() in allowed}
+               "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "COMSPEC",
+               "SSL_CERT_FILE", "REQUESTS_CA_BUNDLE"}
+    environment = {key: value for key, value in os.environ.items() if key.upper() in allowed}
+    if allow_network:
+        for key in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
+                    "http_proxy", "https_proxy", "all_proxy", "no_proxy"):
+            value = os.environ.get(key)
+            if not value:
+                continue
+            if key.lower() == "no_proxy":
+                environment[key] = value
+                continue
+            from urllib.parse import urlsplit
+            parsed = urlsplit(value)
+            if parsed.scheme and parsed.hostname and parsed.username is None and parsed.password is None:
+                environment[key] = value
+    return environment
 
 
-def _run(args: list[str], root: Path, timeout_seconds: int, max_output_bytes: int) -> tuple[int, str]:
-    """Run a fixed-argument scanner with bounded disk-backed output and no shell."""
-    with tempfile.TemporaryFile() as stdout_file, tempfile.TemporaryFile() as stderr_file:
-        options: dict[str, Any] = {
-            "args": args, "cwd": str(root), "stdin": subprocess.DEVNULL,
-            "stdout": stdout_file, "stderr": stderr_file, "shell": False,
-            "env": _safe_environment(),
-        }
+def _run(args: list[str], root: Path, timeout_seconds: int, max_output_bytes: int,
+         allow_network: bool) -> tuple[int, str, str]:
+    """Run a fixed-argument scanner with bounded memory/output and no shell."""
+    options: dict[str, Any] = {
+        "args": args, "cwd": str(root), "stdin": subprocess.DEVNULL,
+        "stdout": subprocess.PIPE, "stderr": subprocess.PIPE, "shell": False,
+        "env": _safe_environment(allow_network),
+    }
+    if os.name == "nt":
+        options["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
+    else:
+        options["start_new_session"] = True
+    process = subprocess.Popen(**options)
+    output: dict[str, bytearray] = {"stdout": bytearray(), "stderr": bytearray()}
+    sizes = {"stdout": 0, "stderr": 0}
+    overflow = threading.Event()
+
+    def collect(stream: Any, key: str) -> None:
+        while True:
+            block = stream.read(8192)
+            if not block:
+                return
+            sizes[key] += len(block)
+            remaining = max_output_bytes - len(output[key])
+            if remaining > 0:
+                output[key].extend(block[:remaining])
+            if sizes[key] > max_output_bytes:
+                overflow.set()
+
+    readers = [threading.Thread(target=collect, args=(process.stdout, "stdout"), daemon=True),
+               threading.Thread(target=collect, args=(process.stderr, "stderr"), daemon=True)]
+    for reader in readers:
+        reader.start()
+
+    def kill_process_tree() -> None:
         if os.name == "nt":
-            options["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
-        process = subprocess.Popen(**options)
-        try:
-            code = process.wait(timeout=timeout_seconds)
-        except subprocess.TimeoutExpired:
-            process.kill()
+            try:
+                subprocess.run(["taskkill", "/PID", str(process.pid), "/T", "/F"],
+                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL, shell=False, timeout=10, check=False)
+            except (OSError, subprocess.TimeoutExpired):
+                process.kill()
+        else:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+
+    deadline = time.monotonic() + timeout_seconds
+    while process.poll() is None:
+        if overflow.is_set():
+            kill_process_tree()
+            break
+        if time.monotonic() >= deadline:
+            kill_process_tree()
             process.wait()
+            for reader in readers:
+                reader.join(timeout=2)
             raise TimeoutError(f"Scanner exceeded {timeout_seconds} seconds")
-        stdout_file.seek(0)
-        raw = stdout_file.read(max_output_bytes + 1)
-        stderr_file.seek(0, os.SEEK_END)
-        stderr_size = stderr_file.tell()
-        if len(raw) > max_output_bytes or stderr_size > max_output_bytes:
-            raise ValueError(f"Scanner output exceeded the configured {max_output_bytes} byte limit")
-        return code, raw.decode("utf-8", errors="replace")
+        time.sleep(0.05)
+    code = process.wait()
+    for reader in readers:
+        reader.join(timeout=2)
+    if any(reader.is_alive() for reader in readers):
+        kill_process_tree()
+        raise RuntimeError("Scanner left child processes holding output pipes")
+    if overflow.is_set():
+        raise ValueError(f"Scanner output exceeded the configured {max_output_bytes} byte limit")
+    return (code, output["stdout"].decode("utf-8", errors="replace"),
+            output["stderr"].decode("utf-8", errors="replace"))
 
 
 def _json_output(text: str, scanner: str) -> Any:
@@ -229,8 +309,31 @@ def _parse_version(output: str) -> str | None:
     return match.group(0) if match else None
 
 
+def _excluded_directory_names(patterns: tuple[str, ...] | list[str]) -> list[str]:
+    names = set()
+    for pattern in patterns:
+        pieces = [part for part in pattern.replace("\\", "/").split("/") if part and part != "**"]
+        if pieces:
+            names.add(pieces[-1])
+    return sorted(names)
+
+
+def _gitleaks_config(excluded_names: list[str], destination: Path) -> Path:
+    paths = []
+    for name in excluded_names:
+        segment = "".join("[^/\\\\]*" if char == "*" else "[^/\\\\]" if char == "?" else re.escape(char)
+                          for char in name)
+        paths.append("'''(^|[/\\\\])" + segment + "([/\\\\]|$)'''")
+    content = "title = 'Project Safety local exclusions'\n[extend]\nuseDefault = true\n"
+    if paths:
+        content += "\n[allowlist]\npaths = [\n  " + ",\n  ".join(paths) + "\n]\n"
+    destination.write_text(content, encoding="utf-8")
+    return destination
+
+
 def run_scanner(name: str, root: Path, config: dict[str, Any], *, timeout_seconds: int,
-                max_output_bytes: int, allow_network: bool) -> ScannerResult:
+                max_output_bytes: int, allow_network: bool,
+                exclude_paths: tuple[str, ...] = ()) -> ScannerResult:
     """Run one selected scanner and normalize its findings."""
     started = time.monotonic()
     if name not in SUPPORTED_SCANNERS:
@@ -240,19 +343,32 @@ def run_scanner(name: str, root: Path, config: dict[str, Any], *, timeout_second
         scanner_cfg = {}
     executable = str(scanner_cfg.get("executable") or {"osv": "osv-scanner"}.get(name, name))
     command = shutil.which(executable)
+    if command is None and os.name == "nt":
+        scripts = Path(sys.prefix) / "Scripts"
+        for suffix in (".exe", ".cmd", ".bat", ""):
+            candidate = scripts / f"{executable}{suffix}"
+            if candidate.is_file():
+                command = str(candidate)
+                break
     if command is None:
         return ScannerResult(name, "error", duration_ms=int((time.monotonic()-started)*1000),
                              message=f"'{executable}' was not found on PATH; install it separately to enable {name}.")
 
     network_used = False
     args: list[str]
-    report_path: Path | None = None
+    command_args = [command]
+    if name == "checkov" and os.name == "nt" and Path(command).suffix.lower() in {".cmd", ".bat"}:
+        script = Path(command).with_suffix("")
+        python = Path(command).parent / "python.exe"
+        if script.is_file() and python.is_file():
+            command_args = [str(python), str(script)]
     temp_dir: tempfile.TemporaryDirectory | None = None
+    excluded_names = _excluded_directory_names(exclude_paths)
     if name == "gitleaks":
         temp_dir = tempfile.TemporaryDirectory(prefix="guardian-gitleaks-")
-        report_path = Path(temp_dir.name) / "report.json"
-        args = [command, "dir", "--no-banner", "--redact=100", "--report-format=json",
-                f"--report-path={report_path}", f"--timeout={timeout_seconds}", str(root)]
+        config_path = _gitleaks_config(excluded_names, Path(temp_dir.name) / "gitleaks.toml")
+        args = [*command_args, "dir", "--no-banner", "--redact=100", "--report-format=json",
+                "--report-path=-", f"--config={config_path}", f"--timeout={timeout_seconds}", str(root)]
         parser = _gitleaks_items
         net_required = False
     elif name == "osv":
@@ -261,38 +377,43 @@ def run_scanner(name: str, root: Path, config: dict[str, Any], *, timeout_second
         if net_required and not allow_network:
             return ScannerResult(name, "skipped", duration_ms=int((time.monotonic()-started)*1000),
                 message="OSV-Scanner needs network access to query advisories. Re-run with --allow-network or configure offline=true.")
-        args = [command, "scan", "source", "--format=json", str(root)]
+        args = [*command_args, "scan", "source", "--format=json", "--verbosity=error", str(root)]
+        for excluded in excluded_names:
+            args.append(f"--x-exclude={excluded}")
         if offline:
             args.insert(1, "--offline-vulnerabilities")
         parser = _osv_items
         network_used = net_required
     elif name == "semgrep":
-        rule_config = str(scanner_cfg.get("config") or "p/security-audit")
+        configured_rules = scanner_cfg.get("config")
+        if configured_rules == "builtin" or configured_rules is None:
+            bundled_rules = Path(__file__).parent / "rules" / "semgrep.local.yml"
+            rule_config = str(bundled_rules) if bundled_rules.is_file() else "p/security-audit"
+        else:
+            rule_config = str(configured_rules)
         local_config = Path(rule_config).expanduser()
+        if not local_config.is_absolute():
+            local_config = root / local_config
         net_required = rule_config.startswith(("p/", "r/", "http://", "https://")) or not local_config.is_file()
         if net_required and not allow_network:
             return ScannerResult(name, "skipped", duration_ms=int((time.monotonic()-started)*1000),
                 message="The configured Semgrep ruleset may require network access. Use a local rules file or pass --allow-network.")
-        args = [command, "scan", "--json", "--metrics=off", "--config", rule_config, str(root)]
+        args = [*command_args, "scan", "--error", "--json", "--metrics=off", "--jobs=1",
+                "--config", rule_config, str(root)]
+        for pattern in exclude_paths:
+            args.extend(("--exclude", pattern))
         parser = _semgrep_items
         network_used = net_required
     else:
-        args = [command, "-d", str(root), "-o", "json", "--quiet", "--skip-download"]
+        args = [*command_args, "-d", str(root), "-o", "json", "--quiet", "--skip-download"]
         parser = _checkov_items
         net_required = False
 
     try:
-        exit_code, stdout = _run(args, root, timeout_seconds, max_output_bytes)
-        if report_path is not None:
-            if report_path.exists():
-                if report_path.stat().st_size > max_output_bytes:
-                    raise ValueError(f"{name} report exceeded the configured {max_output_bytes} byte limit")
-                stdout = report_path.read_text(encoding="utf-8", errors="replace")
-            elif not stdout.strip():
-                stdout = "[]"
+        exit_code, stdout, stderr = _run(args, root, timeout_seconds, max_output_bytes, allow_network)
         payload = _json_output(stdout, name)
         findings = tuple(parser(payload, root))
-        if exit_code not in (0, 1) and not findings:
+        if exit_code not in (0, 1):
             raise RuntimeError(f"{name} exited with code {exit_code}; scanner output is not included because it may contain sensitive data")
         status = "findings" if findings else "completed"
         return ScannerResult(name, status, findings, exit_code,

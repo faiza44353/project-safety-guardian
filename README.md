@@ -15,23 +15,33 @@ I started Project Safety to make security part of AI-assisted software developme
 
 ## Quick start
 
-Python 3.11+ is required. Install Project Safety:
+Python 3.11+ is required. Install Project Safety and the pinned Semgrep/Checkov adapters:
 
 ```sh
-python -m pip install .
+python -m pip install ".[scanners]"
 guardian --help
 guardian plan .
 ```
+
+On Windows, the following installs the two standalone tools used for secrets and dependency checks. Reopen your terminal after installation so the new commands are on `PATH`:
+
+```powershell
+winget install --id Google.OSVScanner --exact --source winget
+winget install --id Gitleaks.Gitleaks --exact --source winget
+```
+
+On other systems, follow the tools' official installation guides: [OSV-Scanner](https://google.github.io/osv-scanner/installation/) and [Gitleaks](https://github.com/gitleaks/gitleaks#installing).
 
 Install the scanner tools you want separately. Project Safety does not download or install scanner tools:
 
 ```sh
 guardian scan . --scanner gitleaks --scanner checkov --format markdown --output security-report.md
 guardian scan . --scanner osv --allow-network --format json --output security-report.json
-guardian scan . --scanner semgrep --allow-network
+guardian scan . --scanner semgrep
+guardian scan . --scanner semgrep --config config/guardian.semgrep-community.toml --allow-network
 ```
 
-Gitleaks and Checkov run locally. OSV-Scanner needs network access for advisory queries unless an offline database is configured. The example Semgrep ruleset is remote. Inspect each scanner's own behavior and terms. Use `--allow-network` only when you intend to permit network access.
+The bundled Semgrep rules are a small offline starter set. The optional community profile downloads Semgrep's remote ruleset. OSV-Scanner needs network access for advisory queries unless an offline database is configured. Inspect each scanner's own behavior and terms. Use `--allow-network` only when you intend to permit network access.
 
 Exit codes: `0` no findings reported, `1` findings reported, `2` scan error or incomplete scan. A clean scan is not proof of security.
 
@@ -51,9 +61,9 @@ Add `skills/ai-security-guardian/SKILL.md` to an agent that supports the Agent S
 
 ## Implemented and planned
 
-**Implemented:** portable Agent Skill; read-only inventory; optional local adapters for Gitleaks, OSV-Scanner, Semgrep, and Checkov; explicit network gates for OSV and remote Semgrep rules; bounded scanner output and runtime; normalized JSON/Markdown reports. The Skill uses the AI agent already hosting it; there is no API integration.
+**Implemented:** portable Agent Skill; read-only inventory; local adapters for Gitleaks, OSV-Scanner, Semgrep, and Checkov; explicit network gates for OSV and remote Semgrep rules; bounded scanner output and runtime; normalized JSON/Markdown reports; unit tests for normalization/redaction; read-only GitHub Actions for tests and Semgrep/Checkov checks on pushes and pull requests. The Skill uses the AI agent already hosting it; there is no API integration.
 
-**Planned:** changed-file and baseline checks, CI integration, pinned scanner versions, evaluation fixtures, human-approved patch proposals, patch application, and post-fix verification. The scanner executables are separate dependencies and must be installed by the user.
+**Planned:** changed-file and baseline checks, CI execution of Gitleaks/OSV-Scanner, broader scanner version validation, human-approved patch proposals, patch application, and post-fix verification. Scanner tools run on the user's own machine when installed, or in GitHub Actions for the checks listed above.
 
 ## Use and feedback
 

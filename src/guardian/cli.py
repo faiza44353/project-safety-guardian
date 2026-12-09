@@ -11,6 +11,9 @@ from . import __version__
 from .pipeline import plan_scan
 from .scanners import SUPPORTED_SCANNERS, run_scanner
 
+DEFAULT_EXCLUDES = (".git/**", ".venv/**", ".scanner-venv/**", "node_modules/**",
+                    "vendor/**", "__pycache__/**", ".pytest_cache/**", "*.egg-info/**")
+
 
 def _config(path: Path) -> dict:
     with path.open("rb") as handle:
@@ -50,9 +53,10 @@ def _run_scan(args: argparse.Namespace) -> int:
     root = Path(args.root).expanduser().resolve(strict=True)
     if not root.is_dir():
         raise ValueError("Scan root must be a directory")
-    cfg = _config(Path(args.config))
+    cfg = _config(Path(args.config)) if args.config else {}
     scan_cfg = cfg.get("scan", {})
     scanners_cfg = cfg.get("scanners", {})
+    exclude_paths = tuple(scan_cfg.get("exclude", DEFAULT_EXCLUDES))
     selected = args.scanner or [name for name in SUPPORTED_SCANNERS
                                 if isinstance(scanners_cfg.get(name), dict) and scanners_cfg[name].get("enabled")]
     if not selected:
@@ -62,7 +66,7 @@ def _run_scan(args: argparse.Namespace) -> int:
         raise ValueError("Unknown scanner. Choose from: " + ", ".join(SUPPORTED_SCANNERS))
     results = [run_scanner(name, root, scanners_cfg, timeout_seconds=int(scan_cfg.get("timeout_seconds", 120)),
                            max_output_bytes=int(scan_cfg.get("max_output_bytes", 5_000_000)),
-                           allow_network=args.allow_network) for name in selected]
+                           allow_network=args.allow_network, exclude_paths=exclude_paths) for name in selected]
     findings = [finding.to_dict() for result in results for finding in result.findings]
     report = {"schema_version": "1.0", "product": "Project Safety", "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
               "root": str(root), "scope": "full repository", "network_used": any(r.network_used for r in results),
@@ -82,7 +86,7 @@ def main() -> int:
     plan.add_argument("--mode", choices=("full",), default="full")
     scan = commands.add_parser("scan", help="Run explicitly selected, installed scanners")
     scan.add_argument("root", nargs="?", default=".")
-    scan.add_argument("--config", default="config/guardian.example.toml")
+    scan.add_argument("--config", help="Optional TOML configuration (otherwise safe built-in defaults apply)")
     scan.add_argument("--scanner", action="append", choices=SUPPORTED_SCANNERS,
                       help="Select scanner; repeat to run more than one. Defaults to enabled config entries.")
     scan.add_argument("--allow-network", action="store_true", help="Allow scanners/rulesets to access the network")

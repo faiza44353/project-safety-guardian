@@ -10,12 +10,14 @@
 - [x] Normalize findings and generate JSON/Markdown reports
 - [x] Make network access explicit for OSV and remote Semgrep rules
 - [x] Add bounded execution/output and clear missing-tool/error states
-- [ ] Pin and validate supported scanner versions; add sanitized adapter/security fixtures
+- [x] Add sanitized adapter and redaction tests
+- [ ] Validate supported versions and malformed/oversized process behavior
 
 ## Phase 2 — Change checks and GitHub CI
 
 - [ ] Add changed-file and manifest context, stable baselines, expiring suppressions
-- [ ] Add pinned read-only GitHub Actions, report artifacts, and PR summaries
+- [x] Add SHA-pinned read-only GitHub Actions for parser tests and Semgrep/Checkov PR scans
+- [ ] Add Gitleaks/OSV-Scanner CI scans, report artifacts, and PR summaries
 
 ## Phase 3 — Skill and host-agent support
 

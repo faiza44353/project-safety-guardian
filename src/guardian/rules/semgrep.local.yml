@@ -1,0 +1,20 @@
+rules:
+  - id: python.security.eval
+    languages: [python]
+    message: Avoid eval on dynamic input; use a parser or explicit mapping.
+    severity: ERROR
+    metadata:
+      category: security
+      cwe: [CWE-95]
+      confidence: HIGH
+    pattern: eval(...)
+
+  - id: python.security.subprocess-shell
+    languages: [python]
+    message: Avoid shell=True with subprocess; pass an argument list instead.
+    severity: WARNING
+    metadata:
+      category: security
+      cwe: [CWE-78]
+      confidence: MEDIUM
+    pattern: subprocess.$FUNC(..., shell=True, ...)

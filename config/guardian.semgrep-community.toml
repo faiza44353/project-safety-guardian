@@ -1,0 +1,8 @@
+[scan]
+exclude = [".git/**", "**/node_modules/**", "**/.venv/**", "**/.scanner-venv/**", "**/vendor/**", "**/__pycache__/**", "**/.pytest_cache/**", "**/*.egg-info/**"]
+timeout_seconds = 120
+max_output_bytes = 5000000
+
+[scanners.semgrep]
+executable = "semgrep"
+config = "p/security-audit" # downloads the community ruleset; pass --allow-network
