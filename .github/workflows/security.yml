@@ -1,4 +1,4 @@
-name: Security checks (template)
+name: Security checks (manual scanner setup)
 
 on:
   workflow_dispatch:
@@ -14,8 +14,8 @@ permissions:
   contents: read
 
 jobs:
-  scaffold-notice:
+  scanner-notice:
     runs-on: ubuntu-latest
     steps:
-      - name: Explain current scaffold status
-        run: echo "Scanner adapters are not implemented yet; this workflow runs no security scanners."
+      - name: Explain scanner setup
+        run: echo "Local scanner adapters are available, but this workflow does not install or run scanners. Configure pinned tools and rules before enabling CI scanning."

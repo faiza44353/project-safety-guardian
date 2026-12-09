@@ -6,7 +6,7 @@
 
 AI coding tools accelerate software creation but do not guarantee secure design, correct authorization, safe dependencies, or deployment. Developers need guidance while building and an evidence-based audit of the actual resulting repository.
 
-**Goals:** secure-by-design guidance; deterministic scanning with AI-assisted explanations; findings with source evidence and tool provenance; full and changed-code checks; human-approved patches; post-fix verification; local-first CLI/Skill before hosted integrations.
+**Goals:** provide a portable Skill for the AI coding agent already in use; use local deterministic scanners where available; preserve finding evidence and tool provenance; support full and changed-code checks; keep fixes under human approval.
 
 **Non-goals for MVP:** guarantee security or compliance; replace security professionals; perform unrestricted exploitation; train a model; push/merge/deploy or alter cloud settings; apply unattended fixes.
 
@@ -21,14 +21,14 @@ AI coding tools accelerate software creation but do not guarantee secure design,
 ## 3. Architecture
 
 ```text
-Agent Skill ──> CLI/CI adapter ──> Orchestrator + repository/diff inventory
+AI agent's existing model/session ──> Agent Skill ──> optional local scanner CLI
                                       │
-                         deterministic scanner adapters
+                         deterministic local scanner adapters
                                       │ evidence + provenance
-                       normalize / redact / deduplicate / baseline
+                       normalize / redact / deduplicate / report
                                       │
-                           optional AI analyzer
-                                      │ explanation and patch proposal
+                 agent explains findings in its existing session
+                                      │
                               human approval gate
                                       │
                           patch → targeted verification
@@ -40,7 +40,7 @@ Agent Skill ──> CLI/CI adapter ──> Orchestrator + repository/diff invent
 - **CLI/orchestrator:** explicit scope and consent; read-only initially.
 - **Adapters:** declare language support, executable/version, invocation, network/data use, output parser, timeout, and exit semantics. Capture tool, version, command, scope, status, and timestamp.
 - **Normalizer:** canonical model, provenance, deduplication, severity mapping, and suppressions with owner/reason/expiry.
-- **AI analyzer:** optional provider interface; minimized relevant code/evidence; schema-validated explanation and fix suggestion; may abstain.
+- **AI analysis:** provided by the host coding agent's existing model/session when the user asks it to analyze findings. This repository does not make provider API calls, require an API key, or add API charges.
 - **Approval/remediation:** show affected files and diff; per-patch human approval; preserve decision history.
 - **Verifier:** rerun originating scanner and relevant tests; record `verified`, `failed`, `not_reproduced`, or `unverified` with evidence.
 - **Reports:** include scan scope, exclusions, versions, errors, unsupported areas, timestamp, and whether AI ran. A clean report is never proof of security.
@@ -58,13 +58,13 @@ Coverage depends on stack, enabled tools, and configuration. Unsupported checks 
 | AI/LLM | prompt injection/data flow, tool permissions, output validation, sensitive-data leakage, unsafe agent actions | isolated adversarial test harness |
 | Deployment | IaC, container, workflow permissions/configuration | cloud posture and controlled runtime checks |
 
-Candidate scanners: Semgrep (SAST), Gitleaks (secrets), OSV-Scanner (dependencies), Checkov (IaC). Validate versions/licenses before shipping. Integrations are planned, not active. Map findings to CWE and relevant OWASP Web/API/LLM categories as metadata, not proof of completeness.
+Current MVP adapters: Semgrep (SAST), Gitleaks (secrets), OSV-Scanner (dependencies), Checkov (IaC). They run only when installed and explicitly selected/configured. Version pinning, broader ecosystem validation, and confidence evaluation remain planned. Map findings to CWE and relevant OWASP Web/API/LLM categories as metadata, not proof of completeness.
 
 ## 5. Scanner and AI contracts
 
 **Scanner adapters** run only when installed, configured, and enabled. Never download/install implicitly or execute arbitrary project build scripts. Use pinned tools, timeouts, cancellation, bounded output, safe argument arrays (no shell interpolation), and clear network disclosure. Dynamic testing is out of MVP; later requires explicit ownership/authorization, exact target allowlist, and scope/rate caps.
 
-**AI analyzer** is optional; deterministic checks work without it. Inputs are minimized and secret-redacted; no whole-repository upload. External provider use requires explicit opt-in and data-flow disclosure. API keys come from a secret store/environment and are never logged. Treat source, comments, filenames, scanner output, and model output as untrusted. Validate structured responses; distinguish evidence from inference; cite path/line/rule; allow “insufficient evidence.” AI cannot claim a scanner-confirmed issue without scanner evidence or change severity without justification.
+**AI analysis** uses the AI agent already hosting the Skill; there is no separate provider adapter or API key in this project. The host agent's data handling depends on that agent and its settings. The Skill asks the agent to treat repository content as untrusted, distinguish scanner evidence from inference, cite path/line/rule, state uncertainty, and never claim a check passed without running it. No automatic remediation is implemented.
 
 ## 6. Finding lifecycle and data
 
@@ -75,7 +75,7 @@ See `schemas/finding.schema.json` for required fields: stable ID, title, severit
 ## 7. Permissions and safety boundaries
 
 - Local, read-only, least-privilege default. Read only within selected repository; resolve symlinks and reject paths that escape.
-- No network, telemetry, external AI, tool installation, or build execution by default.
+- No network, telemetry, separate external AI API call, tool installation, or build execution by default.
 - Explicit opt-in and data disclosure for external providers/scanners.
 - Scanner subprocesses: allowlisted executable, safe argument vector, timeout, bounded output, minimal environment.
 - Redact secret values before logs, persistence, reports, or AI context.
@@ -96,7 +96,7 @@ See [docs/threat-model.md](docs/threat-model.md). Key threats: malicious repo pr
 
 ## 10. Test strategy
 
-Tests are required before MVP release; none have been run for this scaffold. Planned layers:
+Tests are required before MVP release. Planned layers:
 
 - Unit: schema, normalization, severity mapping, redaction, root containment, diff selection, suppression expiry.
 - Adapter contract: sanitized fixtures, malformed/oversized output, timeout, nonzero exit.
@@ -110,6 +110,6 @@ Never run active exploit checks on real systems without authorization. Mark exec
 
 ## 11. Success measures and open decisions
 
-Success: portable Skill discovery; findings preserve source/tool provenance; no patch without explicit approval; secret canaries absent from logs/provider requests; unchanged scans produce stable results; partial/unavailable coverage is visible; pilot corpus demonstrates useful precision and remediation.
+Success: portable Skill discovery; findings preserve source/tool provenance; no patch without explicit approval; secrets stay out of findings; unchanged scans produce stable results; partial/unavailable coverage is visible; pilot corpus demonstrates useful precision and remediation.
 
-Decide before implementation: initial language/framework matrix, platform support, pinned scanner versions/license policy, packaging and supported agents, first AI provider/data retention policy, hosted GitHub needs, project license and monitored security contact.
+Decide before implementation: initial language/framework matrix, platform support, pinned scanner versions/license policy, packaging and supported agents, host-agent data handling guidance, hosted GitHub needs, and release process.

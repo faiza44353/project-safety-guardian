@@ -8,8 +8,7 @@ timeout_seconds = 120
 max_output_bytes = 5000000
 
 [privacy]
-allow_ai_provider = false
-redact_secrets = true
+redact_secrets = true # local scanner reports; AI context follows the host agent's settings
 
 [remediation]
 enabled = false
@@ -17,19 +16,21 @@ require_per_patch_approval = true
 allow_commit_or_push = false
 
 [scanners.semgrep]
-enabled = false
+enabled = false # enable only after installing Semgrep
 executable = "semgrep"
+config = "p/security-audit" # remote ruleset; requires --allow-network
 
 [scanners.gitleaks]
-enabled = false
+enabled = false # local repository scan; install Gitleaks separately
 executable = "gitleaks"
 
 [scanners.osv]
-enabled = false
+enabled = false # online advisory lookup requires --allow-network
 executable = "osv-scanner"
+offline = false # set true only when its vulnerability database is already available locally
 
 [scanners.checkov]
-enabled = false
+enabled = false # local IaC scan; install Checkov separately
 executable = "checkov"
 
 [report]
