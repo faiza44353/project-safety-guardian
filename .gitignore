@@ -1,0 +1,9 @@
+__pycache__/
+*.py[cod]
+.venv/
+.env
+.guardian/
+reports/
+.owner-setup/
+owner.local.toml
+*.local.md

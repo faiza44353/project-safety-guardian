@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/ai-security-guardian/finding.schema.json",
+  "title": "AI Security Guardian Finding",
+  "type": "object",
+  "required": ["id", "title", "severity", "confidence", "category", "location", "evidence", "detector", "status", "first_seen", "last_seen"],
+  "properties": {
+    "id": {"type": "string", "minLength": 1},
+    "title": {"type": "string", "minLength": 1},
+    "description": {"type": "string"},
+    "severity": {"enum": ["critical", "high", "medium", "low", "info", "unknown"]},
+    "confidence": {"enum": ["high", "medium", "low", "unknown"]},
+    "category": {"type": "string"},
+    "cwe": {"type": "array", "items": {"type": "string", "pattern": "^CWE-[0-9]+$"}},
+    "location": {"type": "object", "required": ["path"], "properties": {"path": {"type": "string"}, "start_line": {"type": ["integer", "null"], "minimum": 1}, "end_line": {"type": ["integer", "null"], "minimum": 1}, "symbol": {"type": ["string", "null"]}}, "additionalProperties": false},
+    "evidence": {"type": "array", "items": {"type": "object", "required": ["kind", "summary"], "properties": {"kind": {"enum": ["scanner", "source", "test", "manual", "ai"]}, "summary": {"type": "string"}, "reference": {"type": ["string", "null"]}}, "additionalProperties": false}},
+    "detector": {"type": "object", "required": ["name", "version", "kind"], "properties": {"name": {"type": "string"}, "version": {"type": ["string", "null"]}, "kind": {"enum": ["scanner", "manual", "ai"]}, "rule_id": {"type": ["string", "null"]}}, "additionalProperties": false},
+    "status": {"enum": ["detected", "triaged", "accepted", "dismissed", "suppressed", "fix_proposed", "approved", "applied", "verified", "verification_failed", "unverified"]},
+    "remediation": {"type": ["string", "null"]},
+    "verification": {"type": ["object", "null"], "required": ["status", "checked_at", "summary"], "properties": {"status": {"enum": ["verified", "failed", "not_reproduced", "unverified"]}, "checked_at": {"type": "string", "format": "date-time"}, "summary": {"type": "string"}}, "additionalProperties": false},
+    "first_seen": {"type": "string", "format": "date-time"},
+    "last_seen": {"type": "string", "format": "date-time"}
+  },
+  "additionalProperties": false
+}

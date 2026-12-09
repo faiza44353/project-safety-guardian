@@ -1,0 +1,36 @@
+[project]
+root = "."
+
+[scan]
+mode = "full" # changed-file mode is planned
+exclude = [".git/**", "**/node_modules/**", "**/.venv/**", "**/vendor/**"]
+timeout_seconds = 120
+max_output_bytes = 5000000
+
+[privacy]
+allow_ai_provider = false
+redact_secrets = true
+
+[remediation]
+enabled = false
+require_per_patch_approval = true
+allow_commit_or_push = false
+
+[scanners.semgrep]
+enabled = false
+executable = "semgrep"
+
+[scanners.gitleaks]
+enabled = false
+executable = "gitleaks"
+
+[scanners.osv]
+enabled = false
+executable = "osv-scanner"
+
+[scanners.checkov]
+enabled = false
+executable = "checkov"
+
+[report]
+formats = ["markdown", "json"]

@@ -1,0 +1,21 @@
+name: Security checks (template)
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '**/*.py'
+      - '**/requirements*.txt'
+      - '**/pyproject.toml'
+      - '**/*.lock'
+      - '.github/workflows/**'
+
+permissions:
+  contents: read
+
+jobs:
+  scaffold-notice:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Explain current scaffold status
+        run: echo "Scanner adapters are not implemented yet; this workflow runs no security scanners."
